@@ -25,7 +25,26 @@ from prado_linux.ctrader_client import (
     exchange_oauth_code,
     mask_secret,
 )
-from prado_linux.fimathe import OhlcBar
+from prado_linux.fimathe import (
+    Channel,
+    ChannelMode,
+    CycleState,
+    CycleStateMachine,
+    Direction,
+    OhlcBar,
+    SmEvent,
+    agora_brt,
+    aplicar_kid,
+    atingiu_break_even,
+    calc_atr,
+    calc_lote_risco,
+    calc_manual,
+    calc_mediana,
+    calc_rolling_hl,
+    dentro_da_janela,
+    gap_violento,
+    spread_ok,
+)
 from prado_linux.flow_math import (
     TICK_FLAG_BUY,
     TICK_FLAG_SELL,
@@ -1454,6 +1473,7 @@ class PradoTradingService:
         self._event_log: list[dict[str, str]] = []
         self._last_auto_reauth_at: float = 0.0
         self.require_own_ai_for_news: bool = False
+        self._fimathe_states: dict[str, CycleStateMachine] = {}
         self._log_event("SYSTEM", "Motor Prado Institutional HFT (cTrader Open API) inicializado.")
 
     def has_own_ai_configured(self) -> bool:
@@ -2446,6 +2466,17 @@ class PradoTradingService:
         tp_mult = float(params.get("tp_sigma_mult") or (tpl_tp if tpl_tp is not None else 1.8))
         op_mode = str(params.get("operation_mode") or tpl.get("operation_mode") or ("CUSTOM" if tpl.get("is_custom") else "BOTH"))
 
+        if op_mode.upper() == "FIMATHE" or template_id == "FIMATHE_CHANNEL":
+            return self._run_fimathe_backtest_locked(
+                symbol=symbol,
+                params=params,
+                tpl=tpl,
+                timeframe=timeframe,
+                period=period,
+                initial_capital=initial_capital,
+                lot_size=lot_size,
+            )
+
         ticks, data_source = self.connector.fetch_backtest_history(symbol, tick_count, timeframe=timeframe, period=period)
         if not ticks:
             sim_count = tick_count if period == "CUSTOM" else 1200
@@ -2811,6 +2842,295 @@ class PradoTradingService:
                     self._log_event("BOT_TICK_TP", f"[{bname}] {msg_c}")
         if closed_any:
             return self.connector.get_open_positions()
+        return positions
+
+    @staticmethod
+    def _compute_fimathe_channel(bars: list[OhlcBar], cfg_src: dict[str, Any]) -> tuple[Channel, float]:
+        mode = str(cfg_src.get("fimathe_channel_mode", "ROLLING_HL")).upper()
+        n = max(2, int(cfg_src.get("fimathe_lookback_n", 50) or 50))
+        block_sz = max(2, int(cfg_src.get("fimathe_mediana_block", 10) or 10))
+        atr_val = calc_atr(bars, period=14)
+        if mode == ChannelMode.MANUAL.value:
+            ch = calc_manual(
+                float(cfg_src.get("fimathe_manual_high", 0.0) or 0.0),
+                float(cfg_src.get("fimathe_manual_low", 0.0) or 0.0),
+            )
+            return ch, atr_val
+        if mode == ChannelMode.MEDIANA.value:
+            ch = calc_mediana(bars, n=n, block_size=block_sz)
+        else:
+            ch = calc_rolling_hl(bars, n=n)
+        if bool(cfg_src.get("fimathe_use_kid", True)) and bars:
+            ch = aplicar_kid(
+                ch,
+                last_close=bars[-1].close,
+                atr=atr_val,
+                mult=float(cfg_src.get("fimathe_kid_atr_mult", 8.0) or 8.0),
+            )
+        return ch, atr_val
+
+    def _run_fimathe_backtest_locked(
+        self,
+        symbol: str,
+        params: dict[str, Any],
+        tpl: dict[str, Any],
+        timeframe: str,
+        period: str,
+        initial_capital: float,
+        lot_size: float,
+    ) -> dict[str, Any]:
+        merged = {**tpl, **params}
+        tf_sec = max(60, int(merged.get("fimathe_timeframe_sec") or self.connector.TIMEFRAME_GRANULARITIES.get(timeframe, 900) or 900))
+        lookback_n = max(5, int(merged.get("fimathe_lookback_n", 50) or 50))
+        bars = self.connector.get_ohlc_bars(symbol, count=max(200, lookback_n + 200), granularity=tf_sec)
+        data_source = "OHLC_BARS"
+        if len(bars) < lookback_n + 2:
+            sim_ticks = self._build_backtest_tick_series(symbol, max(400, (lookback_n + 60) * 4))
+            bars = self.connector._aggregate_ticks_to_ohlc(sim_ticks, tf_sec)
+            data_source = "SIMULATION"
+
+        balance = initial_capital
+        peak_balance = initial_capital
+        max_drawdown = 0.0
+        trades: list[dict[str, Any]] = []
+        equity_curve: list[dict[str, Any]] = [
+            {"trade": 0, "time": int(bars[0].time_msc // 1000) if bars else int(time.time()), "equity": balance, "drawdown": 0.0}
+        ]
+        sm = CycleStateMachine()
+        open_pos: dict[str, Any] | None = None
+        tol_pct = float(merged.get("fimathe_tol_pct", 0.05) or 0.05)
+        tp_mult = float(merged.get("fimathe_tp_mult", 2.0) or 2.0)
+        use_be = bool(merged.get("fimathe_use_be", True))
+        be_ratio = float(merged.get("fimathe_be_ratio", 0.5) or 0.5)
+        digits = int(get_symbol_spec(symbol).get("digits", 5) or 5)
+        extra_stop = float(merged.get("fimathe_extra_stop_pts", 0.0) or 0.0) * (10.0 ** (-digits))
+
+        for idx in range(lookback_n, len(bars)):
+            bar = bars[idx]
+            if open_pos is not None:
+                is_b = open_pos["type"] == "BUY"
+                exit_price: float | None = None
+                exit_reason = ""
+                # Conservative intrabar order: SL before 0x0, 0x0 before TP
+                if is_b:
+                    if bar.low <= open_pos["sl"]:
+                        exit_price = open_pos["sl"]
+                        exit_reason = "BE_0X0" if open_pos.get("be_applied") else "SL"
+                    else:
+                        if use_be and not open_pos.get("be_applied") and atingiu_break_even(bar.high, open_pos["entry"], open_pos["tp"], Direction.BUY, be_ratio):
+                            open_pos["sl"] = open_pos["entry"]
+                            open_pos["be_applied"] = True
+                        if bar.high >= open_pos["tp"]:
+                            exit_price = open_pos["tp"]
+                            exit_reason = "TP"
+                else:
+                    if bar.high >= open_pos["sl"]:
+                        exit_price = open_pos["sl"]
+                        exit_reason = "BE_0X0" if open_pos.get("be_applied") else "SL"
+                    else:
+                        if use_be and not open_pos.get("be_applied") and atingiu_break_even(bar.low, open_pos["entry"], open_pos["tp"], Direction.SELL, be_ratio):
+                            open_pos["sl"] = open_pos["entry"]
+                            open_pos["be_applied"] = True
+                        if bar.low <= open_pos["tp"]:
+                            exit_price = open_pos["tp"]
+                            exit_reason = "TP"
+
+                if exit_price is not None:
+                    pnl = estimate_cfd_pnl(symbol, is_b, open_pos["entry"], exit_price, lot_size)
+                    balance = round(balance + pnl, 2)
+                    peak_balance = max(peak_balance, balance)
+                    dd_now = round(peak_balance - balance, 2)
+                    max_drawdown = max(max_drawdown, dd_now)
+                    trades.append({"id": len(trades) + 1, "type": open_pos["type"], "entry": round(open_pos["entry"], 6), "exit": round(exit_price, 6), "pnl": pnl, "reason": exit_reason})
+                    equity_curve.append({"trade": len(trades), "time": int(bar.time_msc // 1000), "equity": balance, "drawdown": dd_now})
+                    open_pos = None
+                    sm.on_position_closed()
+
+            if open_pos is None:
+                canal, _ = self._compute_fimathe_channel(bars[idx - lookback_n : idx], merged)
+                ev = sm.update(bar.open, canal, tol_pct=tol_pct)
+                if ev in (SmEvent.DISPARO_COMPRA, SmEvent.DISPARO_VENDA) and canal.altura > 0:
+                    is_b = ev == SmEvent.DISPARO_COMPRA
+                    entry_p = bar.open
+                    sl_p = (canal.low - extra_stop) if is_b else (canal.high + extra_stop)
+                    tp_p = (entry_p + tp_mult * canal.altura) if is_b else (entry_p - tp_mult * canal.altura)
+                    open_pos = {"type": "BUY" if is_b else "SELL", "entry": entry_p, "sl": sl_p, "tp": tp_p, "be_applied": False}
+
+        wins = [t for t in trades if t["pnl"] > 0]
+        losses = [t for t in trades if t["pnl"] <= 0]
+        gross_profit = round(sum(t["pnl"] for t in wins), 2)
+        gross_loss = round(abs(sum(t["pnl"] for t in losses)), 2)
+        net_profit = round(balance - initial_capital, 2)
+        win_rate = round((len(wins) / len(trades)) * 100.0, 2) if trades else 0.0
+        profit_factor = round(gross_profit / gross_loss, 2) if gross_loss > 0 else (99.9 if gross_profit > 0 else 1.0)
+        return {
+            "symbol": symbol,
+            "timeframe": timeframe,
+            "period": period,
+            "lot_size": round(lot_size, 4),
+            "data_source": data_source,
+            "bot_template_id": str(tpl.get("template_id") or "FIMATHE_CHANNEL"),
+            "bot_template_name": str(tpl.get("name") or "FIMATHE_CHANNEL"),
+            "template_name": str(tpl.get("name") or "FIMATHE_CHANNEL"),
+            "formula": str(tpl.get("formula") or ""),
+            "operation_mode": "FIMATHE",
+            "ticks_processed": len(bars),
+            "initial_capital": round(initial_capital, 2),
+            "final_equity": round(balance, 2),
+            "final_capital": round(balance, 2),
+            "net_profit": net_profit,
+            "return_pct": round((net_profit / initial_capital) * 100.0, 2) if initial_capital > 0 else 0.0,
+            "total_trades": len(trades),
+            "winning_trades": len(wins),
+            "losing_trades": len(losses),
+            "win_rate_pct": win_rate,
+            "win_rate": win_rate,
+            "gross_profit": gross_profit,
+            "gross_loss": gross_loss,
+            "profit_factor": profit_factor,
+            "max_drawdown": round(max_drawdown, 2),
+            "trades": trades,
+            "equity_curve": equity_curve,
+        }
+
+    def _evaluate_fimathe_bot(
+        self,
+        bot: dict[str, Any],
+        last_price: float,
+        spread_pts: float,
+        positions: list[dict[str, Any]],
+        risk_locked: bool,
+    ) -> list[dict[str, Any]]:
+        bsym = str(bot.get("symbol", "EURUSD"))
+        bot_id = str(bot.get("bot_id", bsym))
+        bot_name = str(bot.get("name", "FimatheBot"))
+        sm = self._fimathe_states.setdefault(bot_id, CycleStateMachine())
+        is_bot_active = bot.get("status") == "RUNNING" and self.cfg.auto_trading_enabled and not risk_locked
+
+        bot_positions = [
+            p for p in positions
+            if p.get("symbol") == bsym
+            and (
+                str(p.get("bot_name", "")) == bot_name
+                or str(p.get("comment", "")).startswith(bot_name[:14])
+            )
+        ]
+
+        if bot_positions:
+            pos = bot_positions[0]
+            pos_dir = Direction.BUY if str(pos.get("type", "")).upper() == "BUY" else Direction.SELL
+            sm.sync_open_position(pos_dir)
+            entry_p = float(pos.get("price_open", 0.0) or 0.0)
+            tp_p = float(pos.get("tp", 0.0) or 0.0)
+            if (
+                is_bot_active
+                and bool(bot.get("fimathe_use_be", True))
+                and not sm.break_even_applied
+                and entry_p > 0.0
+                and tp_p > 0.0
+            ):
+                be_ratio = float(bot.get("fimathe_be_ratio", 0.5) or 0.5)
+                if atingiu_break_even(last_price, entry_p, tp_p, pos_dir, ratio=be_ratio):
+                    ok_be, msg_be = self.connector.amend_position_sltp(pos["ticket"], stop_loss=entry_p)
+                    if ok_be:
+                        sm.break_even_applied = True
+                        bot["last_signal"] = "BE_0X0"
+                        bot["fimathe_be_applied"] = True
+                        self._log_event("BOT_FIMATHE_BE", f"[{bot_name}] {msg_be}")
+            bot["fimathe_state"] = sm.state.value
+            return positions
+
+        if sm.state == CycleState.EM_POSICAO:
+            sm.on_position_closed()
+            bot["fimathe_be_applied"] = False
+
+        if not is_bot_active:
+            bot["fimathe_state"] = sm.state.value
+            return positions
+
+        digits = int(get_symbol_spec(bsym).get("digits", 5) or 5)
+        point_scale = 10.0 ** (-digits)
+        max_spread_price = float(bot.get("fimathe_spread_max_pts", 0.0) or 0.0) * point_scale
+        extra_stop_price = float(bot.get("fimathe_extra_stop_pts", 0.0) or 0.0) * point_scale
+
+        if not dentro_da_janela(
+            agora_brt(),
+            int(bot.get("fimathe_hora_ini", 8) or 0),
+            int(bot.get("fimathe_min_ini", 0) or 0),
+            int(bot.get("fimathe_hora_fim", 20) or 0),
+            int(bot.get("fimathe_min_fim", 0) or 0),
+        ):
+            bot["last_signal"] = "OUTSIDE_WINDOW"
+            bot["fimathe_state"] = sm.state.value
+            return positions
+
+        if not spread_ok(spread_pts, max_spread_price):
+            bot["last_signal"] = "BLOCKED_SPREAD"
+            bot["fimathe_state"] = sm.state.value
+            return positions
+
+        lookback_n = max(5, int(bot.get("fimathe_lookback_n", 50) or 50))
+        tf_sec = max(60, int(bot.get("fimathe_timeframe_sec", 900) or 900))
+        bars = self.connector.get_ohlc_bars(bsym, count=lookback_n + 20, granularity=tf_sec)
+        if len(bars) < 2:
+            bot["fimathe_state"] = sm.state.value
+            return positions
+
+        last_bar = bars[-1]
+        if last_bar.time_msc == sm.last_bar_ts_msc:
+            return positions
+
+        canal, atr_val = self._compute_fimathe_channel(bars[:-1], bot)
+        bot["fimathe_channel_low"] = round(canal.low, digits)
+        bot["fimathe_channel_high"] = round(canal.high, digits)
+        bot["last_regime"] = f"FIMATHE {'KID' if canal.fatiado else 'CANAL'} [{canal.low:.{digits}f}-{canal.high:.{digits}f}]"
+
+        max_gap_mult = float(bot.get("fimathe_max_gap_atr_mult", 0.0) or 0.0)
+        if gap_violento(last_bar.open, bars[-2].close, atr_val, max_gap_mult):
+            sm.last_bar_ts_msc = last_bar.time_msc
+            bot["last_signal"] = "BLOCKED_GAP"
+            bot["fimathe_state"] = sm.state.value
+            return positions
+
+        sm.last_bar_ts_msc = last_bar.time_msc
+        ev = sm.update(last_bar.open, canal, tol_pct=float(bot.get("fimathe_tol_pct", 0.05) or 0.05))
+        bot["fimathe_state"] = sm.state.value
+        bot["last_signal"] = ev.value
+
+        if ev in (SmEvent.DISPARO_COMPRA, SmEvent.DISPARO_VENDA) and canal.altura > 0:
+            is_buy = ev == SmEvent.DISPARO_COMPRA
+            sl_dist = abs(last_price - (canal.low - extra_stop_price)) if is_buy else abs((canal.high + extra_stop_price) - last_price)
+            sl_dist = max(sl_dist, last_price * 0.0005)
+            tp_dist = max(float(bot.get("fimathe_tp_mult", 2.0) or 2.0) * canal.altura, last_price * 0.0009)
+            lot = float(bot.get("lot_size", self.cfg.default_lot_size) or 0.01)
+            if str(bot.get("fimathe_risk_mode", "FIXED_LOT")).upper() == "RISK_PCT":
+                equity = float(self.connector.get_account_balance() or 10000.0)
+                lot = calc_lote_risco(
+                    equity=equity,
+                    risk_pct=float(bot.get("fimathe_risk_pct", 2.0) or 2.0),
+                    sl_dist_price=sl_dist,
+                    lot_value_per_price_unit=float(get_symbol_spec(bsym).get("contract_size", 100000.0) or 100000.0),
+                )
+            action = "BUY_FIMATHE" if is_buy else "SELL_FIMATHE"
+            ok, msg = self.connector.place_order(
+                symbol=bsym,
+                action=action,
+                lot_size=lot,
+                price=last_price,
+                sl_points=sl_dist,
+                tp_points=tp_dist,
+                bot_name=bot_name,
+            )
+            if ok:
+                bot["trades_executed"] = int(bot.get("trades_executed", 0)) + 1
+                bot["fimathe_be_applied"] = False
+                bot["last_error"] = ""
+                self._log_event("BOT_EXEC", msg)
+                positions = self.connector.get_open_positions()
+            else:
+                sm.on_position_closed()
+                bot["fimathe_state"] = sm.state.value
+                bot["last_error"] = msg
         return positions
 
     def _evaluate_grid_bot(
@@ -3595,6 +3915,11 @@ class PradoTradingService:
 
                     if bot["template_id"] == "GRID_LINEAR_HFT" or str(bot.get("operation_mode", "")).upper() == "GRID_LINEAR":
                         positions = self._evaluate_grid_bot(bot, last_price, positions, risk_locked)
+                        continue
+
+                    if bot["template_id"] == "FIMATHE_CHANNEL" or str(bot.get("operation_mode", "")).upper() == "FIMATHE":
+                        spread_now = abs(float(ticks[-1].ask or last_price) - float(ticks[-1].bid or last_price)) if ticks else 0.0
+                        positions = self._evaluate_fimathe_bot(bot, last_price, spread_now, positions, risk_locked)
                         continue
 
                     is_bot_active = bot.get("status") == "RUNNING" and self.cfg.auto_trading_enabled and not risk_locked
