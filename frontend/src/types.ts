@@ -87,6 +87,21 @@ export interface BotItem {
   grid_step_points?: number
   grid_tp_points?: number
   max_grid_levels?: number
+  fimathe_channel_mode?: string
+  fimathe_lookback_n?: number
+  fimathe_manual_high?: number
+  fimathe_manual_low?: number
+  fimathe_use_kid?: boolean
+  fimathe_kid_atr_mult?: number
+  fimathe_use_be?: boolean
+  fimathe_risk_mode?: string
+  fimathe_risk_pct?: number
+  fimathe_timeframe_sec?: number
+  fimathe_hora_ini?: number
+  fimathe_hora_fim?: number
+  fimathe_spread_max_pts?: number
+  fimathe_state?: string
+  fimathe_be_applied?: boolean
   loss_guard_enabled?: boolean
   max_loss_usd?: number
   news_assisted?: boolean
@@ -371,6 +386,21 @@ export interface BotTemplate {
   grid_step_points?: number
   grid_tp_points?: number
   max_grid_levels?: number
+  fimathe_channel_mode?: string
+  fimathe_lookback_n?: number
+  fimathe_manual_high?: number
+  fimathe_manual_low?: number
+  fimathe_use_kid?: boolean
+  fimathe_kid_atr_mult?: number
+  fimathe_use_be?: boolean
+  fimathe_risk_mode?: string
+  fimathe_risk_pct?: number
+  fimathe_timeframe_sec?: number
+  fimathe_hora_ini?: number
+  fimathe_hora_fim?: number
+  fimathe_spread_max_pts?: number
+  fimathe_state?: string
+  fimathe_be_applied?: boolean
   loss_guard_enabled?: boolean
   max_loss_usd?: number
   news_assisted?: boolean

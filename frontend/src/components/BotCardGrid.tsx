@@ -376,6 +376,12 @@ export function BotCardGrid({
                         • {b.grid_step_points ?? 0.002} • Max {b.max_grid_levels ?? 5}
                       </span>
                     )}
+                    {(b.template_id === 'FIMATHE_CHANNEL' || b.operation_mode === 'FIMATHE') && (
+                      <span className="rounded-md bg-cyan-500/10 border border-cyan-500/30 px-2 py-0.5 font-mono text-cyan-700 dark:text-cyan-300">
+                        {b.fimathe_channel_mode || 'ROLLING_HL'} • {b.fimathe_state || 'IDLE'}
+                        {b.fimathe_be_applied ? ' • 0x0' : ''}
+                      </span>
+                    )}
                     <span
                       className={`rounded-md px-2 py-0.5 font-mono font-semibold border ${
                         (b.total_pnl ?? 0) >= 0

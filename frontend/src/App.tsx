@@ -252,6 +252,19 @@ export default function App() {
   const [botGridStep, setBotGridStep] = useState(0.002)
   const [botGridTp, setBotGridTp] = useState(0.002)
   const [botGridMaxLevels, setBotGridMaxLevels] = useState(5)
+  const [botFimatheMode, setBotFimatheMode] = useState<'ROLLING_HL' | 'MEDIANA' | 'MANUAL'>('ROLLING_HL')
+  const [botFimatheLookback, setBotFimatheLookback] = useState(50)
+  const [botFimatheManualHigh, setBotFimatheManualHigh] = useState(0)
+  const [botFimatheManualLow, setBotFimatheManualLow] = useState(0)
+  const [botFimatheUseKid, setBotFimatheUseKid] = useState(true)
+  const [botFimatheKidMult, setBotFimatheKidMult] = useState(8)
+  const [botFimatheUseBe, setBotFimatheUseBe] = useState(true)
+  const [botFimatheRiskMode, setBotFimatheRiskMode] = useState<'FIXED_LOT' | 'RISK_PCT'>('FIXED_LOT')
+  const [botFimatheRiskPct, setBotFimatheRiskPct] = useState(2.0)
+  const [botFimatheTimeframeSec, setBotFimatheTimeframeSec] = useState(900)
+  const [botFimatheHoraIni, setBotFimatheHoraIni] = useState(8)
+  const [botFimatheHoraFim, setBotFimatheHoraFim] = useState(20)
+  const [botFimatheSpreadMax, setBotFimatheSpreadMax] = useState(0)
   const [botLossGuardEnabled, setBotLossGuardEnabled] = useState(true)
   const [botMaxLossUsd, setBotMaxLossUsd] = useState(20)
   const [botNewsAssisted, setBotNewsAssisted] = useState(false)
@@ -720,6 +733,19 @@ export default function App() {
     setBotGridStep(b.grid_step_points ?? 0.002)
     setBotGridTp(b.grid_tp_points ?? 0.002)
     setBotGridMaxLevels(b.max_grid_levels ?? 5)
+    setBotFimatheMode((b.fimathe_channel_mode as 'ROLLING_HL' | 'MEDIANA' | 'MANUAL') || 'ROLLING_HL')
+    setBotFimatheLookback(b.fimathe_lookback_n ?? 50)
+    setBotFimatheManualHigh(b.fimathe_manual_high ?? 0)
+    setBotFimatheManualLow(b.fimathe_manual_low ?? 0)
+    setBotFimatheUseKid(b.fimathe_use_kid ?? true)
+    setBotFimatheKidMult(b.fimathe_kid_atr_mult ?? 8)
+    setBotFimatheUseBe(b.fimathe_use_be ?? true)
+    setBotFimatheRiskMode((b.fimathe_risk_mode as 'FIXED_LOT' | 'RISK_PCT') || 'FIXED_LOT')
+    setBotFimatheRiskPct(b.fimathe_risk_pct ?? 2.0)
+    setBotFimatheTimeframeSec(b.fimathe_timeframe_sec ?? 900)
+    setBotFimatheHoraIni(b.fimathe_hora_ini ?? 8)
+    setBotFimatheHoraFim(b.fimathe_hora_fim ?? 20)
+    setBotFimatheSpreadMax(b.fimathe_spread_max_pts ?? 0)
     setBotLossGuardEnabled(Boolean(b.loss_guard_enabled))
     setBotMaxLossUsd(b.max_loss_usd ?? 20)
     setBotNewsAssisted(Boolean(b.news_assisted))
@@ -840,6 +866,19 @@ export default function App() {
       grid_step_points: Number(botGridStep),
       grid_tp_points: Number(botGridTp),
       max_grid_levels: Number(botGridMaxLevels),
+      fimathe_channel_mode: botFimatheMode,
+      fimathe_lookback_n: Number(botFimatheLookback),
+      fimathe_manual_high: Number(botFimatheManualHigh),
+      fimathe_manual_low: Number(botFimatheManualLow),
+      fimathe_use_kid: Boolean(botFimatheUseKid),
+      fimathe_kid_atr_mult: Number(botFimatheKidMult),
+      fimathe_use_be: Boolean(botFimatheUseBe),
+      fimathe_risk_mode: botFimatheRiskMode,
+      fimathe_risk_pct: Number(botFimatheRiskPct),
+      fimathe_timeframe_sec: Number(botFimatheTimeframeSec),
+      fimathe_hora_ini: Number(botFimatheHoraIni),
+      fimathe_hora_fim: Number(botFimatheHoraFim),
+      fimathe_spread_max_pts: Number(botFimatheSpreadMax),
       loss_guard_enabled: Boolean(botLossGuardEnabled),
       max_loss_usd: Number(botMaxLossUsd),
       news_assisted: Boolean(botNewsAssisted),
@@ -2759,6 +2798,173 @@ export default function App() {
                                 onChange={(e) => setBotGridMaxLevels(Number(e.target.value))}
                                 className={`${inputClass} font-mono`}
                               />
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      {botTemplateId === 'FIMATHE_CHANNEL' && (
+                        <div className="rounded-xl border border-cyan-500/30 bg-cyan-500/5 p-4 space-y-3">
+                          <div className="text-xs font-semibold text-cyan-600 dark:text-cyan-300">
+                            Parâmetros Fimathe (Canal de Referência, KID &amp; 0x0)
+                          </div>
+                          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                            <div>
+                              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+                                Modo do Canal
+                              </label>
+                              <select
+                                value={botFimatheMode}
+                                onChange={(e) => setBotFimatheMode(e.target.value as 'ROLLING_HL' | 'MEDIANA' | 'MANUAL')}
+                                className={inputClass}
+                              >
+                                <option value="ROLLING_HL">Automático (Rolling H/L)</option>
+                                <option value="MEDIANA">Automático (Mediana)</option>
+                                <option value="MANUAL">Manual (Topo / Fundo)</option>
+                              </select>
+                            </div>
+                            <div>
+                              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+                                Timeframe (Velas Fechadas)
+                              </label>
+                              <select
+                                value={botFimatheTimeframeSec}
+                                onChange={(e) => setBotFimatheTimeframeSec(Number(e.target.value))}
+                                className={inputClass}
+                              >
+                                <option value={60}>M1 (1 min)</option>
+                                <option value={300}>M5 (5 min)</option>
+                                <option value={900}>M15 (15 min)</option>
+                                <option value={1800}>M30 (30 min)</option>
+                                <option value={3600}>H1 (1 hora)</option>
+                              </select>
+                            </div>
+                            <div>
+                              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+                                Lookback (Velas N)
+                              </label>
+                              <input
+                                type="number"
+                                min="5"
+                                max="500"
+                                value={botFimatheLookback}
+                                onChange={(e) => setBotFimatheLookback(Number(e.target.value))}
+                                className={`${inputClass} font-mono`}
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+                                Spread Máx (pontos 10⁻ᵈ)
+                              </label>
+                              <input
+                                type="number"
+                                min="0"
+                                step="1"
+                                value={botFimatheSpreadMax}
+                                onChange={(e) => setBotFimatheSpreadMax(Number(e.target.value))}
+                                className={`${inputClass} font-mono`}
+                              />
+                            </div>
+                            {botFimatheMode === 'MANUAL' && (
+                              <>
+                                <div>
+                                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+                                    Topo Manual
+                                  </label>
+                                  <input
+                                    type="number"
+                                    step="0.00001"
+                                    value={botFimatheManualHigh}
+                                    onChange={(e) => setBotFimatheManualHigh(Number(e.target.value))}
+                                    className={`${inputClass} font-mono`}
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+                                    Fundo Manual
+                                  </label>
+                                  <input
+                                    type="number"
+                                    step="0.00001"
+                                    value={botFimatheManualLow}
+                                    onChange={(e) => setBotFimatheManualLow(Number(e.target.value))}
+                                    className={`${inputClass} font-mono`}
+                                  />
+                                </div>
+                              </>
+                            )}
+                            <div>
+                              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+                                Gestão de Risco
+                              </label>
+                              <select
+                                value={botFimatheRiskMode}
+                                onChange={(e) => setBotFimatheRiskMode(e.target.value as 'FIXED_LOT' | 'RISK_PCT')}
+                                className={inputClass}
+                              >
+                                <option value="FIXED_LOT">Lote Fixo</option>
+                                <option value="RISK_PCT">% do Equity</option>
+                              </select>
+                            </div>
+                            {botFimatheRiskMode === 'RISK_PCT' && (
+                              <div>
+                                <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+                                  Risco por Trade (%)
+                                </label>
+                                <input
+                                  type="number"
+                                  min="0.1"
+                                  max="25"
+                                  step="0.1"
+                                  value={botFimatheRiskPct}
+                                  onChange={(e) => setBotFimatheRiskPct(Number(e.target.value))}
+                                  className={`${inputClass} font-mono`}
+                                />
+                              </div>
+                            )}
+                            <div>
+                              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+                                Janela BRT (Início – Fim)
+                              </label>
+                              <div className="flex items-center gap-2">
+                                <input
+                                  type="number"
+                                  min="0"
+                                  max="23"
+                                  value={botFimatheHoraIni}
+                                  onChange={(e) => setBotFimatheHoraIni(Number(e.target.value))}
+                                  className={`${inputClass} font-mono`}
+                                />
+                                <span className="text-xs text-slate-400">às</span>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  max="23"
+                                  value={botFimatheHoraFim}
+                                  onChange={(e) => setBotFimatheHoraFim(Number(e.target.value))}
+                                  className={`${inputClass} font-mono`}
+                                />
+                              </div>
+                            </div>
+                            <div className="flex flex-col justify-center gap-2 pt-2">
+                              <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={botFimatheUseKid}
+                                  onChange={(e) => setBotFimatheUseKid(e.target.checked)}
+                                  className="h-4 w-4 rounded border-slate-400 text-cyan-500"
+                                />
+                                <span>Fatiamento KID (ATR×{botFimatheKidMult})</span>
+                              </label>
+                              <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={botFimatheUseBe}
+                                  onChange={(e) => setBotFimatheUseBe(e.target.checked)}
+                                  className="h-4 w-4 rounded border-slate-400 text-cyan-500"
+                                />
+                                <span>Proteção 0x0 (Break-Even 50%)</span>
+                              </label>
                             </div>
                           </div>
                         </div>

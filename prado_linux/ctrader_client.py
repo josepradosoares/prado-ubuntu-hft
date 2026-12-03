@@ -1401,6 +1401,55 @@ class CTraderClient:
                     return list(dq_alias)
             return []
 
+    def get_ohlc_bars(
+        self,
+        symbol: str,
+        count: int = 100,
+        granularity: int = 900,
+        end: int | None = None,
+    ) -> list[OhlcBar]:
+        """Fetch historical OHLC trendbars decoded from cTrader delta encoding."""
+        ctid = self._require_ctid()
+        sid = self._resolve_symbol_id(symbol)
+        meta = self.get_symbol_details(symbol)
+        digits = int(meta.get("digits", 5))
+        to_ms = int(end if end is not None else time.time() * 1000)
+        gran = max(60, int(granularity or 900))
+        period = TRENDBAR_PERIOD_BY_GRANULARITY.get(gran, 5)
+        from_ms = max(0, to_ms - (max(1, int(count)) + 5) * gran * 1000)
+        resp = self._send_rpc(
+            PT_GET_TRENDBARS_REQ,
+            {
+                "ctidTraderAccountId": ctid,
+                "symbolId": sid,
+                "period": period,
+                "fromTimestamp": from_ms,
+                "toTimestamp": to_ms,
+                "count": min(5000, max(1, int(count))),
+            },
+        )
+        bars = (resp.get("payload") or {}).get("trendbar") or []
+        out: list[OhlcBar] = []
+        for b in bars:
+            low_raw = int(b.get("low") or 0)
+            open_raw = low_raw + int(b.get("deltaOpen") or 0)
+            high_raw = low_raw + int(b.get("deltaHigh") or 0)
+            close_raw = low_raw + int(b.get("deltaClose") or 0)
+            t_ms = int(b.get("utcTimestampInMinutes") or 0) * 60_000
+            vol = float(b.get("volume") or 1.0)
+            out.append(
+                OhlcBar(
+                    time_msc=t_ms,
+                    open=decode_price(open_raw, digits),
+                    high=decode_price(high_raw, digits),
+                    low=decode_price(low_raw, digits),
+                    close=decode_price(close_raw, digits),
+                    volume=vol,
+                )
+            )
+        out.sort(key=lambda r: r.time_msc)
+        return out
+
     def get_ticks_history(
         self,
         symbol: str,
@@ -1450,55 +1499,6 @@ class CTraderClient:
                 )
             records.sort(key=lambda r: r.time_msc)
             return records
-
-    def get_ohlc_bars(
-        self,
-        symbol: str,
-        count: int = 100,
-        granularity: int = 900,
-        end: int | None = None,
-    ) -> list[OhlcBar]:
-        """Fetch historical OHLC trendbars decoded from cTrader delta encoding."""
-        ctid = self._require_ctid()
-        sid = self._resolve_symbol_id(symbol)
-        meta = self.get_symbol_details(symbol)
-        digits = int(meta.get("digits", 5))
-        to_ms = int(end if end is not None else time.time() * 1000)
-        gran = max(60, int(granularity or 900))
-        period = TRENDBAR_PERIOD_BY_GRANULARITY.get(gran, 5)
-        from_ms = max(0, to_ms - (max(1, int(count)) + 5) * gran * 1000)
-        resp = self._send_rpc(
-            PT_GET_TRENDBARS_REQ,
-            {
-                "ctidTraderAccountId": ctid,
-                "symbolId": sid,
-                "period": period,
-                "fromTimestamp": from_ms,
-                "toTimestamp": to_ms,
-                "count": min(5000, max(1, int(count))),
-            },
-        )
-        bars = (resp.get("payload") or {}).get("trendbar") or []
-        out: list[OhlcBar] = []
-        for b in bars:
-            low_raw = int(b.get("low") or 0)
-            open_raw = low_raw + int(b.get("deltaOpen") or 0)
-            high_raw = low_raw + int(b.get("deltaHigh") or 0)
-            close_raw = low_raw + int(b.get("deltaClose") or 0)
-            t_ms = int(b.get("utcTimestampInMinutes") or 0) * 60_000
-            vol = float(b.get("volume") or 1.0)
-            out.append(
-                OhlcBar(
-                    time_msc=t_ms,
-                    open=decode_price(open_raw, digits),
-                    high=decode_price(high_raw, digits),
-                    low=decode_price(low_raw, digits),
-                    close=decode_price(close_raw, digits),
-                    volume=vol,
-                )
-            )
-        out.sort(key=lambda r: r.time_msc)
-        return out
 
         # Tick-by-tick mode: prefer live stream when already populated, otherwise fetch historical ticks
         live = self.get_live_ticks(symbol)

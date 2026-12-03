@@ -42,6 +42,7 @@ const TRADE_SIDE_LABELS: Record<string, string> = {
 const EXIT_REASON_LABELS: Record<string, string> = {
   TP: 'Alvo (TP)',
   SL: 'Stop Loss',
+  BE_0X0: 'Break-Even 0x0',
   EOD: 'Fim do Período',
   WIN: 'Ganho',
   LOSS: 'Perda',
@@ -52,6 +53,7 @@ const OPERATION_MODE_LABELS: Record<string, string> = {
   TREND_ONLY: 'Somente Tendência',
   REVERT_ONLY: 'Somente Reversão',
   GRID_LINEAR: 'Grade Linear',
+  FIMATHE: 'Fimathe (Canal & ZN)',
   CUSTOM: 'Personalizado',
 }
 
