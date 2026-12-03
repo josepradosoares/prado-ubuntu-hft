@@ -231,8 +231,8 @@ export function LightweightChartPanel({
           </select>
 
           {onSelectTimeframe && (
-            <div className="flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 p-0.5">
-              {(['TICKS', 'M1', 'M5', 'M15', 'H1'] as const).map((tf) => (
+            <div className="flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 p-0.5">
+              {(['TICKS', 'M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1'] as const).map((tf) => (
                 <button
                   key={tf}
                   type="button"

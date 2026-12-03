@@ -2554,7 +2554,7 @@ export default function App() {
                             Modo de Leitura / Tempo Gráfico
                           </div>
                           <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                            Em <strong>Tick a Tick</strong> mantém o comportamento HFT padrão; em <strong>M1–H1</strong> aplica o modelo matemático escolhido sobre velas desse período.
+                            Em <strong>Tick a Tick</strong> mantém o comportamento HFT padrão; em <strong>M1–D1</strong> aplica o modelo matemático escolhido sobre velas desse período.
                           </div>
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -2563,7 +2563,10 @@ export default function App() {
                             { id: 'M1', label: 'M1' },
                             { id: 'M5', label: 'M5' },
                             { id: 'M15', label: 'M15' },
+                            { id: 'M30', label: 'M30' },
                             { id: 'H1', label: 'H1' },
+                            { id: 'H4', label: 'H4' },
+                            { id: 'D1', label: 'D1' },
                           ].map((opt) => (
                             <button
                               key={opt.id}
@@ -2837,6 +2840,8 @@ export default function App() {
                                 <option value={900}>M15 (15 min)</option>
                                 <option value={1800}>M30 (30 min)</option>
                                 <option value={3600}>H1 (1 hora)</option>
+                                <option value={14400}>H4 (4 horas)</option>
+                                <option value={86400}>D1 (Diário)</option>
                               </select>
                             </div>
                             <div>
