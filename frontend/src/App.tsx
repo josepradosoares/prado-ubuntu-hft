@@ -283,6 +283,12 @@ export default function App() {
   const [btTicks, setBtTicks] = useState(400)
   const [btCapital, setBtCapital] = useState(10000)
   const [btLotSize, setBtLotSize] = useState(0.01)
+  const [btFimatheMode, setBtFimatheMode] = useState<'ROLLING_HL' | 'MEDIANA' | 'MANUAL'>('ROLLING_HL')
+  const [btFimatheLookback, setBtFimatheLookback] = useState(50)
+  const [btFimatheManualHigh, setBtFimatheManualHigh] = useState(0)
+  const [btFimatheManualLow, setBtFimatheManualLow] = useState(0)
+  const [btFimatheUseKid, setBtFimatheUseKid] = useState(true)
+  const [btFimatheUseBe, setBtFimatheUseBe] = useState(true)
   const [btResult, setBtResult] = useState<BacktestReport | null>(null)
   const [btRunning, setBtRunning] = useState(false)
 
@@ -930,6 +936,16 @@ export default function App() {
           tick_count: Number(btTicks),
           initial_capital: Number(btCapital),
           lot_size: Number(btLotSize),
+          ...(btTemplateId === 'FIMATHE_CHANNEL'
+            ? {
+                fimathe_channel_mode: btFimatheMode,
+                fimathe_lookback_n: Number(btFimatheLookback),
+                fimathe_manual_high: Number(btFimatheManualHigh),
+                fimathe_manual_low: Number(btFimatheManualLow),
+                fimathe_use_kid: Boolean(btFimatheUseKid),
+                fimathe_use_be: Boolean(btFimatheUseBe),
+              }
+            : {}),
         }),
       })
       const d = await res.json()
@@ -3178,6 +3194,86 @@ export default function App() {
                         </div>
                       </form>
 
+                      {btTemplateId === 'FIMATHE_CHANNEL' && (
+                        <div className="rounded-xl border border-cyan-500/30 bg-cyan-500/5 p-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                          <div>
+                            <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                              Canal Fimathe
+                            </label>
+                            <select
+                              value={btFimatheMode}
+                              onChange={(e) => setBtFimatheMode(e.target.value as 'ROLLING_HL' | 'MEDIANA' | 'MANUAL')}
+                              className={inputClass}
+                            >
+                              <option value="ROLLING_HL">Rolling H/L</option>
+                              <option value="MEDIANA">Mediana</option>
+                              <option value="MANUAL">Manual</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                              Lookback (N)
+                            </label>
+                            <input
+                              type="number"
+                              min={5}
+                              max={500}
+                              value={btFimatheLookback}
+                              onChange={(e) => setBtFimatheLookback(Number(e.target.value))}
+                              className={`${inputClass} font-mono`}
+                            />
+                          </div>
+                          {btFimatheMode === 'MANUAL' && (
+                            <>
+                              <div>
+                                <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                                  Topo Manual
+                                </label>
+                                <input
+                                  type="number"
+                                  step="0.00001"
+                                  value={btFimatheManualHigh}
+                                  onChange={(e) => setBtFimatheManualHigh(Number(e.target.value))}
+                                  className={`${inputClass} font-mono`}
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                                  Fundo Manual
+                                </label>
+                                <input
+                                  type="number"
+                                  step="0.00001"
+                                  value={btFimatheManualLow}
+                                  onChange={(e) => setBtFimatheManualLow(Number(e.target.value))}
+                                  className={`${inputClass} font-mono`}
+                                />
+                              </div>
+                            </>
+                          )}
+                          <div className="flex flex-col justify-center gap-1.5 pt-2">
+                            <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={btFimatheUseKid}
+                                onChange={(e) => setBtFimatheUseKid(e.target.checked)}
+                                className="h-4 w-4 rounded border-slate-400 text-cyan-500"
+                              />
+                              <span>KID (ATR×8)</span>
+                            </label>
+                            <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={btFimatheUseBe}
+                                onChange={(e) => setBtFimatheUseBe(e.target.checked)}
+                                className="h-4 w-4 rounded border-slate-400 text-cyan-500"
+                              />
+                              <span>Break-Even 0x0</span>
+                            </label>
+                          </div>
+                        </div>
+                      )}
+
                       {btResult && (
                         <div className="space-y-4">
                           <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
@@ -3835,6 +3931,86 @@ export default function App() {
                           </button>
                         </div>
                       </form>
+
+                      {btTemplateId === 'FIMATHE_CHANNEL' && (
+                        <div className="rounded-xl border border-cyan-500/30 bg-cyan-500/5 p-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                          <div>
+                            <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                              Canal Fimathe
+                            </label>
+                            <select
+                              value={btFimatheMode}
+                              onChange={(e) => setBtFimatheMode(e.target.value as 'ROLLING_HL' | 'MEDIANA' | 'MANUAL')}
+                              className={inputClass}
+                            >
+                              <option value="ROLLING_HL">Rolling H/L</option>
+                              <option value="MEDIANA">Mediana</option>
+                              <option value="MANUAL">Manual</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                              Lookback (N)
+                            </label>
+                            <input
+                              type="number"
+                              min={5}
+                              max={500}
+                              value={btFimatheLookback}
+                              onChange={(e) => setBtFimatheLookback(Number(e.target.value))}
+                              className={`${inputClass} font-mono`}
+                            />
+                          </div>
+                          {btFimatheMode === 'MANUAL' && (
+                            <>
+                              <div>
+                                <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                                  Topo Manual
+                                </label>
+                                <input
+                                  type="number"
+                                  step="0.00001"
+                                  value={btFimatheManualHigh}
+                                  onChange={(e) => setBtFimatheManualHigh(Number(e.target.value))}
+                                  className={`${inputClass} font-mono`}
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                                  Fundo Manual
+                                </label>
+                                <input
+                                  type="number"
+                                  step="0.00001"
+                                  value={btFimatheManualLow}
+                                  onChange={(e) => setBtFimatheManualLow(Number(e.target.value))}
+                                  className={`${inputClass} font-mono`}
+                                />
+                              </div>
+                            </>
+                          )}
+                          <div className="flex flex-col justify-center gap-1.5 pt-2">
+                            <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={btFimatheUseKid}
+                                onChange={(e) => setBtFimatheUseKid(e.target.checked)}
+                                className="h-4 w-4 rounded border-slate-400 text-cyan-500"
+                              />
+                              <span>KID (ATR×8)</span>
+                            </label>
+                            <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={btFimatheUseBe}
+                                onChange={(e) => setBtFimatheUseBe(e.target.checked)}
+                                className="h-4 w-4 rounded border-slate-400 text-cyan-500"
+                              />
+                              <span>Break-Even 0x0</span>
+                            </label>
+                          </div>
+                        </div>
+                      )}
                     </CardBody>
                   </Card>
                     </>
@@ -4005,6 +4181,86 @@ export default function App() {
                           )}
                         </div>
                       </form>
+
+                      {btTemplateId === 'FIMATHE_CHANNEL' && (
+                        <div className="rounded-xl border border-cyan-500/30 bg-cyan-500/5 p-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                          <div>
+                            <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                              Canal Fimathe
+                            </label>
+                            <select
+                              value={btFimatheMode}
+                              onChange={(e) => setBtFimatheMode(e.target.value as 'ROLLING_HL' | 'MEDIANA' | 'MANUAL')}
+                              className={inputClass}
+                            >
+                              <option value="ROLLING_HL">Rolling H/L</option>
+                              <option value="MEDIANA">Mediana</option>
+                              <option value="MANUAL">Manual</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                              Lookback (N)
+                            </label>
+                            <input
+                              type="number"
+                              min={5}
+                              max={500}
+                              value={btFimatheLookback}
+                              onChange={(e) => setBtFimatheLookback(Number(e.target.value))}
+                              className={`${inputClass} font-mono`}
+                            />
+                          </div>
+                          {btFimatheMode === 'MANUAL' && (
+                            <>
+                              <div>
+                                <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                                  Topo Manual
+                                </label>
+                                <input
+                                  type="number"
+                                  step="0.00001"
+                                  value={btFimatheManualHigh}
+                                  onChange={(e) => setBtFimatheManualHigh(Number(e.target.value))}
+                                  className={`${inputClass} font-mono`}
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                                  Fundo Manual
+                                </label>
+                                <input
+                                  type="number"
+                                  step="0.00001"
+                                  value={btFimatheManualLow}
+                                  onChange={(e) => setBtFimatheManualLow(Number(e.target.value))}
+                                  className={`${inputClass} font-mono`}
+                                />
+                              </div>
+                            </>
+                          )}
+                          <div className="flex flex-col justify-center gap-1.5 pt-2">
+                            <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={btFimatheUseKid}
+                                onChange={(e) => setBtFimatheUseKid(e.target.checked)}
+                                className="h-4 w-4 rounded border-slate-400 text-cyan-500"
+                              />
+                              <span>KID (ATR×8)</span>
+                            </label>
+                            <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={btFimatheUseBe}
+                                onChange={(e) => setBtFimatheUseBe(e.target.checked)}
+                                className="h-4 w-4 rounded border-slate-400 text-cyan-500"
+                              />
+                              <span>Break-Even 0x0</span>
+                            </label>
+                          </div>
+                        </div>
+                      )}
                     </CardBody>
                   </Card>
 
@@ -4298,6 +4554,86 @@ export default function App() {
                           Alterar senha
                         </button>
                       </form>
+
+                      {btTemplateId === 'FIMATHE_CHANNEL' && (
+                        <div className="rounded-xl border border-cyan-500/30 bg-cyan-500/5 p-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                          <div>
+                            <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                              Canal Fimathe
+                            </label>
+                            <select
+                              value={btFimatheMode}
+                              onChange={(e) => setBtFimatheMode(e.target.value as 'ROLLING_HL' | 'MEDIANA' | 'MANUAL')}
+                              className={inputClass}
+                            >
+                              <option value="ROLLING_HL">Rolling H/L</option>
+                              <option value="MEDIANA">Mediana</option>
+                              <option value="MANUAL">Manual</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                              Lookback (N)
+                            </label>
+                            <input
+                              type="number"
+                              min={5}
+                              max={500}
+                              value={btFimatheLookback}
+                              onChange={(e) => setBtFimatheLookback(Number(e.target.value))}
+                              className={`${inputClass} font-mono`}
+                            />
+                          </div>
+                          {btFimatheMode === 'MANUAL' && (
+                            <>
+                              <div>
+                                <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                                  Topo Manual
+                                </label>
+                                <input
+                                  type="number"
+                                  step="0.00001"
+                                  value={btFimatheManualHigh}
+                                  onChange={(e) => setBtFimatheManualHigh(Number(e.target.value))}
+                                  className={`${inputClass} font-mono`}
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                                  Fundo Manual
+                                </label>
+                                <input
+                                  type="number"
+                                  step="0.00001"
+                                  value={btFimatheManualLow}
+                                  onChange={(e) => setBtFimatheManualLow(Number(e.target.value))}
+                                  className={`${inputClass} font-mono`}
+                                />
+                              </div>
+                            </>
+                          )}
+                          <div className="flex flex-col justify-center gap-1.5 pt-2">
+                            <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={btFimatheUseKid}
+                                onChange={(e) => setBtFimatheUseKid(e.target.checked)}
+                                className="h-4 w-4 rounded border-slate-400 text-cyan-500"
+                              />
+                              <span>KID (ATR×8)</span>
+                            </label>
+                            <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={btFimatheUseBe}
+                                onChange={(e) => setBtFimatheUseBe(e.target.checked)}
+                                className="h-4 w-4 rounded border-slate-400 text-cyan-500"
+                              />
+                              <span>Break-Even 0x0</span>
+                            </label>
+                          </div>
+                        </div>
+                      )}
                     </CardBody>
                   </Card>
                 </div>

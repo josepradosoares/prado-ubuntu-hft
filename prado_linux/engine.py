@@ -2880,25 +2880,58 @@ class PradoTradingService:
         lot_size: float,
     ) -> dict[str, Any]:
         merged = {**tpl, **params}
-        tf_from_param = self.connector.TIMEFRAME_GRANULARITIES.get(str(timeframe or "").upper(), 0)
-        if "fimathe_timeframe_sec" in params and params["fimathe_timeframe_sec"]:
-            tf_sec = max(60, int(params["fimathe_timeframe_sec"]))
-        elif tf_from_param > 0:
-            tf_sec = tf_from_param
-        else:
-            tf_sec = max(60, int(merged.get("fimathe_timeframe_sec") or 900))
+        tf_upper = str(timeframe or "").strip().upper()
         lookback_n = max(5, int(merged.get("fimathe_lookback_n", 50) or 50))
         per_key = str(period or "CUSTOM").strip().upper()
-        if per_key in self.connector._PERIOD_SECONDS:
-            target_bars = max(200, min(5000, self.connector._PERIOD_SECONDS[per_key] // tf_sec))
+
+        if tf_upper == "TICKS":
+            tick_req = max(120, min(5000, int(params.get("tick_count") or 800)))
+            ticks_raw, data_source = self.connector.fetch_backtest_history(
+                symbol, tick_req, timeframe="TICKS", period=per_key
+            )
+            if not ticks_raw:
+                ticks_raw = self._build_backtest_tick_series(
+                    symbol, tick_req if per_key == "CUSTOM" else 1200
+                )
+                data_source = "SIMULATION"
+            ticks_per_bar = max(5, min(100, int(merged.get("fimathe_ticks_per_bar", 20) or 20)))
+            bars = []
+            for start_i in range(0, len(ticks_raw), ticks_per_bar):
+                chunk = ticks_raw[start_i : start_i + ticks_per_bar]
+                if not chunk:
+                    continue
+                prices = [float(t.effective_price()) for t in chunk]
+                bars.append(
+                    OhlcBar(
+                        time_msc=int(chunk[0].time_msc),
+                        open=prices[0],
+                        high=max(prices),
+                        low=min(prices),
+                        close=prices[-1],
+                        volume=sum(float(t.tick_volume or 1.0) for t in chunk),
+                    )
+                )
+            lookback_n = min(lookback_n, max(5, len(bars) // 3))
+            ticks_processed_count = len(ticks_raw)
         else:
-            target_bars = max(200, min(5000, int(params.get("tick_count") or 800)))
-        bars = self.connector.get_ohlc_bars(symbol, count=target_bars, granularity=tf_sec)
-        data_source = "CTRADER_REAL" if self.cfg.connection_mode.upper() != "SIMULATION" else "SIMULATION"
-        if len(bars) < lookback_n + 2:
-            sim_ticks = self._build_backtest_tick_series(symbol, max(target_bars * 2, (lookback_n + 60) * 4))
-            bars = self.connector._aggregate_ticks_to_ohlc(sim_ticks, tf_sec)
-            data_source = "SIMULATION"
+            tf_from_param = self.connector.TIMEFRAME_GRANULARITIES.get(tf_upper, 0)
+            if "fimathe_timeframe_sec" in params and params["fimathe_timeframe_sec"]:
+                tf_sec = max(60, int(params["fimathe_timeframe_sec"]))
+            elif tf_from_param > 0:
+                tf_sec = tf_from_param
+            else:
+                tf_sec = max(60, int(merged.get("fimathe_timeframe_sec") or 900))
+            if per_key in self.connector._PERIOD_SECONDS:
+                target_bars = max(200, min(5000, self.connector._PERIOD_SECONDS[per_key] // tf_sec))
+            else:
+                target_bars = max(200, min(5000, int(params.get("tick_count") or 800)))
+            bars = self.connector.get_ohlc_bars(symbol, count=target_bars, granularity=tf_sec)
+            data_source = "CTRADER_REAL" if self.cfg.connection_mode.upper() != "SIMULATION" else "SIMULATION"
+            if len(bars) < lookback_n + 2:
+                sim_ticks = self._build_backtest_tick_series(symbol, max(target_bars * 2, (lookback_n + 60) * 4))
+                bars = self.connector._aggregate_ticks_to_ohlc(sim_ticks, tf_sec)
+                data_source = "SIMULATION"
+            ticks_processed_count = len(bars)
 
         balance = initial_capital
         peak_balance = initial_capital
@@ -3003,7 +3036,7 @@ class PradoTradingService:
             "template_name": str(tpl.get("name") or "FIMATHE_CHANNEL"),
             "formula": str(tpl.get("formula") or ""),
             "operation_mode": "FIMATHE",
-            "ticks_processed": len(bars),
+            "ticks_processed": ticks_processed_count,
             "initial_capital": round(initial_capital, 2),
             "final_equity": round(balance, 2),
             "final_capital": round(balance, 2),

@@ -226,3 +226,21 @@ def test_backtest_fimathe_respects_period_5y_bar_limit(tmp_path: Path) -> None:
         {"bot_template_id": "FIMATHE_CHANNEL", "timeframe": "M1", "period": "ALL_TIME"},
     )
     eng.connector.get_ohlc_bars.assert_called_with("XAUUSD", count=5000, granularity=60)
+
+
+def test_backtest_fimathe_tick_by_tick_mode(tmp_path: Path) -> None:
+    eng = _make_sim_engine(tmp_path)
+    report = eng._run_single_backtest_locked(
+        "EURUSD",
+        {
+            "bot_template_id": "FIMATHE_CHANNEL",
+            "timeframe": "TICKS",
+            "period": "CUSTOM",
+            "tick_count": 1200,
+            "fimathe_channel_mode": "ROLLING_HL",
+            "fimathe_lookback_n": 20,
+        },
+    )
+    assert report["operation_mode"] == "FIMATHE"
+    assert report["timeframe"] == "TICKS"
+    assert report["ticks_processed"] >= 400
