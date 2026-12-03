@@ -2880,12 +2880,23 @@ class PradoTradingService:
         lot_size: float,
     ) -> dict[str, Any]:
         merged = {**tpl, **params}
-        tf_sec = max(60, int(merged.get("fimathe_timeframe_sec") or self.connector.TIMEFRAME_GRANULARITIES.get(timeframe, 900) or 900))
+        tf_from_param = self.connector.TIMEFRAME_GRANULARITIES.get(str(timeframe or "").upper(), 0)
+        if "fimathe_timeframe_sec" in params and params["fimathe_timeframe_sec"]:
+            tf_sec = max(60, int(params["fimathe_timeframe_sec"]))
+        elif tf_from_param > 0:
+            tf_sec = tf_from_param
+        else:
+            tf_sec = max(60, int(merged.get("fimathe_timeframe_sec") or 900))
         lookback_n = max(5, int(merged.get("fimathe_lookback_n", 50) or 50))
-        bars = self.connector.get_ohlc_bars(symbol, count=max(200, lookback_n + 200), granularity=tf_sec)
-        data_source = "OHLC_BARS"
+        per_key = str(period or "CUSTOM").strip().upper()
+        if per_key in self.connector._PERIOD_SECONDS:
+            target_bars = max(200, min(5000, self.connector._PERIOD_SECONDS[per_key] // tf_sec))
+        else:
+            target_bars = max(200, min(5000, int(params.get("tick_count") or 800)))
+        bars = self.connector.get_ohlc_bars(symbol, count=target_bars, granularity=tf_sec)
+        data_source = "CTRADER_REAL" if self.cfg.connection_mode.upper() != "SIMULATION" else "SIMULATION"
         if len(bars) < lookback_n + 2:
-            sim_ticks = self._build_backtest_tick_series(symbol, max(400, (lookback_n + 60) * 4))
+            sim_ticks = self._build_backtest_tick_series(symbol, max(target_bars * 2, (lookback_n + 60) * 4))
             bars = self.connector._aggregate_ticks_to_ohlc(sim_ticks, tf_sec)
             data_source = "SIMULATION"
 
@@ -2963,6 +2974,24 @@ class PradoTradingService:
         net_profit = round(balance - initial_capital, 2)
         win_rate = round((len(wins) / len(trades)) * 100.0, 2) if trades else 0.0
         profit_factor = round(gross_profit / gross_loss, 2) if gross_loss > 0 else (99.9 if gross_profit > 0 else 1.0)
+        avg_win = round(gross_profit / len(wins), 2) if wins else 0.0
+        avg_loss = round(-gross_loss / len(losses), 2) if losses else 0.0
+        expectancy = round(net_profit / len(trades), 2) if trades else 0.0
+        best_trade = round(max((t["pnl"] for t in trades), default=0.0), 2)
+        worst_trade = round(min((t["pnl"] for t in trades), default=0.0), 2)
+        max_consec_wins = 0
+        max_consec_losses = 0
+        cur_w = 0
+        cur_l = 0
+        for t in trades:
+            if t["pnl"] > 0:
+                cur_w += 1
+                cur_l = 0
+                max_consec_wins = max(max_consec_wins, cur_w)
+            else:
+                cur_l += 1
+                cur_w = 0
+                max_consec_losses = max(max_consec_losses, cur_l)
         return {
             "symbol": symbol,
             "timeframe": timeframe,
@@ -2988,6 +3017,13 @@ class PradoTradingService:
             "gross_profit": gross_profit,
             "gross_loss": gross_loss,
             "profit_factor": profit_factor,
+            "avg_win": avg_win,
+            "avg_loss": avg_loss,
+            "expectancy": expectancy,
+            "best_trade": best_trade,
+            "worst_trade": worst_trade,
+            "max_consecutive_wins": max_consec_wins,
+            "max_consecutive_losses": max_consec_losses,
             "max_drawdown": round(max_drawdown, 2),
             "trades": trades,
             "equity_curve": equity_curve,

@@ -212,3 +212,17 @@ def test_backtest_fimathe_uses_ohlc_and_conservative_0x0(tmp_path: Path) -> None
     assert report["total_trades"] >= 1
     assert report["trades"][0]["reason"] == "BE_0X0"
     assert report["trades"][0]["pnl"] == pytest.approx(0.0)
+    assert "expectancy" in report
+    assert "max_consecutive_wins" in report
+    eng.connector.get_ohlc_bars.assert_called_with("EURUSD", count=800, granularity=900)
+
+
+def test_backtest_fimathe_respects_period_5y_bar_limit(tmp_path: Path) -> None:
+    eng = _make_sim_engine(tmp_path)
+    bars = _make_ohlc_series([(1.1050, 1.1100, 1.1000, 1.1050) for _ in range(20)])
+    eng.connector.get_ohlc_bars = MagicMock(return_value=bars)  # type: ignore[method-assign]
+    eng._run_single_backtest_locked(
+        "XAUUSD",
+        {"bot_template_id": "FIMATHE_CHANNEL", "timeframe": "M1", "period": "ALL_TIME"},
+    )
+    eng.connector.get_ohlc_bars.assert_called_with("XAUUSD", count=5000, granularity=60)
