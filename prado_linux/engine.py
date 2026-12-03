@@ -25,6 +25,7 @@ from prado_linux.ctrader_client import (
     exchange_oauth_code,
     mask_secret,
 )
+from prado_linux.fimathe import OhlcBar
 from prado_linux.flow_math import (
     TICK_FLAG_BUY,
     TICK_FLAG_SELL,
@@ -197,6 +198,7 @@ class CTraderUniversalConnector:
         self._sim_daily_pnl: float = 0.0
         self._sim_balance: float = 10_000.0
         self._tick_cache: dict[str, tuple[float, list[TickRecord]] | tuple[float, list[TickRecord], int]] = {}
+        self._ohlc_cache: dict[tuple[str, int], tuple[int, list[OhlcBar]]] = {}
         self._symbols_cache: tuple[float, list[dict[str, Any]]] | None = None
         self._balance_cache: tuple[float, float] | None = None
         self._positions_cache: tuple[float, list[dict[str, Any]]] | None = None
@@ -662,6 +664,84 @@ class CTraderUniversalConnector:
                     return cached[1]
                 self.last_error = f"Erro lendo cotações cTrader ({symbol}): {exc}"
         return cached[1] if cached else []
+
+    @staticmethod
+    def _aggregate_ticks_to_ohlc(ticks: list[TickRecord], granularity: int) -> list[OhlcBar]:
+        """Aggregate chronological TickRecords into OhlcBar buckets."""
+        if not ticks:
+            return []
+        gran_ms = max(60_000, int(granularity) * 1000)
+        buckets: dict[int, list[TickRecord]] = {}
+        for tk in ticks:
+            b_ts = (int(tk.time_msc) // gran_ms) * gran_ms
+            buckets.setdefault(b_ts, []).append(tk)
+        bars: list[OhlcBar] = []
+        for b_ts in sorted(buckets.keys()):
+            grp = buckets[b_ts]
+            prices = [float(t.last or t.bid) for t in grp]
+            bars.append(
+                OhlcBar(
+                    time_msc=b_ts,
+                    open=prices[0],
+                    high=max(prices),
+                    low=min(prices),
+                    close=prices[-1],
+                    volume=sum(float(t.volume_real or 1.0) for t in grp),
+                )
+            )
+        return bars
+
+    def get_ohlc_bars(self, symbol: str, count: int = 100, granularity: int = 900) -> list[OhlcBar]:
+        """Return chronological OHLC bars, cached per (symbol, granularity) until bar close."""
+        gran = max(60, int(granularity or 900))
+        if self.cfg.connection_mode.upper() == "SIMULATION":
+            sim_ticks = self._generate_sim_ticks(symbol, min_bars=max(200, count * 2))
+            bars = self._aggregate_ticks_to_ohlc(sim_ticks, gran)
+            return bars[-count:] if len(bars) > count else bars
+
+        gran_ms = gran * 1000
+        cur_bucket_ms = (int(time.time() * 1000) // gran_ms) * gran_ms
+        cache_key = (symbol, gran)
+        cached = self._ohlc_cache.get(cache_key)
+        if cached and cached[0] == cur_bucket_ms and len(cached[1]) >= min(count, 2):
+            return cached[1]
+
+        client = self._client
+        if client is not None:
+            try:
+                bars = client.get_ohlc_bars(symbol, count=count, granularity=gran)
+                if bars:
+                    self._ohlc_cache[cache_key] = (cur_bucket_ms, bars)
+                    return bars
+            except Exception as exc:
+                if cached:
+                    return cached[1]
+                self.last_error = f"Erro lendo velas OHLC cTrader ({symbol}): {exc}"
+        return cached[1] if cached else []
+
+    def amend_position_sltp(
+        self,
+        ticket: str | int,
+        stop_loss: float | None = None,
+        take_profit: float | None = None,
+    ) -> tuple[bool, str]:
+        """Amend SL/TP of an open position in cTrader or SIMULATION mode."""
+        if self.cfg.connection_mode.upper() != "SIMULATION":
+            if self._client is None:
+                return False, "cTrader desconectada: não é possível alterar SL/TP."
+            ok, msg = self._client.amend_position_sltp(ticket, stop_loss=stop_loss, take_profit=take_profit)
+            if ok:
+                self._positions_cache = None
+            return ok, msg
+
+        for p in self._sim_positions:
+            if str(p.get("ticket")) == str(ticket):
+                if stop_loss is not None:
+                    p["sl"] = round(float(stop_loss), 6)
+                if take_profit is not None:
+                    p["tp"] = round(float(take_profit), 6)
+                return True, f"[SIM] SL/TP atualizado na posição #{ticket}."
+        return False, f"[SIM] Posição #{ticket} não encontrada."
 
     def _generate_sim_ticks(self, symbol: str, min_bars: int = 280) -> list[TickRecord]:
         spec = get_symbol_spec(symbol)

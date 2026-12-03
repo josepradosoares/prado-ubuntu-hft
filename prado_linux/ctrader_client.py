@@ -21,6 +21,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from prado_linux.fimathe import OhlcBar
 from prado_linux.flow_math import TICK_FLAG_BUY, TICK_FLAG_SELL, TickRecord
 
 CTRADER_DEMO_WS_URL = "wss://demo.ctraderapi.com:5036"
@@ -1450,6 +1451,55 @@ class CTraderClient:
             records.sort(key=lambda r: r.time_msc)
             return records
 
+    def get_ohlc_bars(
+        self,
+        symbol: str,
+        count: int = 100,
+        granularity: int = 900,
+        end: int | None = None,
+    ) -> list[OhlcBar]:
+        """Fetch historical OHLC trendbars decoded from cTrader delta encoding."""
+        ctid = self._require_ctid()
+        sid = self._resolve_symbol_id(symbol)
+        meta = self.get_symbol_details(symbol)
+        digits = int(meta.get("digits", 5))
+        to_ms = int(end if end is not None else time.time() * 1000)
+        gran = max(60, int(granularity or 900))
+        period = TRENDBAR_PERIOD_BY_GRANULARITY.get(gran, 5)
+        from_ms = max(0, to_ms - (max(1, int(count)) + 5) * gran * 1000)
+        resp = self._send_rpc(
+            PT_GET_TRENDBARS_REQ,
+            {
+                "ctidTraderAccountId": ctid,
+                "symbolId": sid,
+                "period": period,
+                "fromTimestamp": from_ms,
+                "toTimestamp": to_ms,
+                "count": min(5000, max(1, int(count))),
+            },
+        )
+        bars = (resp.get("payload") or {}).get("trendbar") or []
+        out: list[OhlcBar] = []
+        for b in bars:
+            low_raw = int(b.get("low") or 0)
+            open_raw = low_raw + int(b.get("deltaOpen") or 0)
+            high_raw = low_raw + int(b.get("deltaHigh") or 0)
+            close_raw = low_raw + int(b.get("deltaClose") or 0)
+            t_ms = int(b.get("utcTimestampInMinutes") or 0) * 60_000
+            vol = float(b.get("volume") or 1.0)
+            out.append(
+                OhlcBar(
+                    time_msc=t_ms,
+                    open=decode_price(open_raw, digits),
+                    high=decode_price(high_raw, digits),
+                    low=decode_price(low_raw, digits),
+                    close=decode_price(close_raw, digits),
+                    volume=vol,
+                )
+            )
+        out.sort(key=lambda r: r.time_msc)
+        return out
+
         # Tick-by-tick mode: prefer live stream when already populated, otherwise fetch historical ticks
         live = self.get_live_ticks(symbol)
         if len(live) >= min(40, count):
@@ -1706,6 +1756,38 @@ class CTraderClient:
         with self._stream_lock:
             self._stream_positions.pop(str(pid_int), None)
         return True, f"[cTrader] Posição #{pid_int} encerrada com sucesso."
+
+    def amend_position_sltp(
+        self,
+        position_id: str | int,
+        stop_loss: float | None = None,
+        take_profit: float | None = None,
+    ) -> tuple[bool, str]:
+        """Update Stop Loss and/or Take Profit on an open cTrader position (2110)."""
+        try:
+            pid_int = int(position_id)
+        except (TypeError, ValueError):
+            return False, f"[cTrader] ID de posição inválido: {position_id}"
+
+        ctid = self._require_ctid()
+        payload: dict[str, Any] = {
+            "ctidTraderAccountId": ctid,
+            "positionId": pid_int,
+        }
+        if stop_loss is not None:
+            payload["stopLoss"] = round(float(stop_loss), 6)
+        if take_profit is not None:
+            payload["takeProfit"] = round(float(take_profit), 6)
+        if "stopLoss" not in payload and "takeProfit" not in payload:
+            return False, "[cTrader] Nenhum SL ou TP informado para alteração."
+
+        try:
+            self._send_rpc(PT_AMEND_POSITION_SLTP_REQ, payload)
+        except CTraderRateLimitError as exc:
+            return False, f"[cTrader] RateLimit ativo ao alterar SL/TP #{pid_int}: {exc}"
+        except Exception as exc:
+            return False, f"[cTrader] Erro ao alterar SL/TP #{pid_int}: {exc}"
+        return True, f"[cTrader] SL/TP atualizado na posição #{pid_int}."
 
     def get_deals_history(
         self,
